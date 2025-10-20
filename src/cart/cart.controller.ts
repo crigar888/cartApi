@@ -25,57 +25,70 @@ export class CartController {
     private orderService: OrderService,
   ) {}
 
-  // @UseGuards(JwtAuthGuard)
   @UseGuards(BasicAuthGuard)
   @Get()
-  findUserCart(@Req() req: AppRequest): CartItem[] {
-    const cart = this.cartService.findOrCreateByUserId(
-      getUserIdFromRequest(req),
-    );
+  async findUserCart(@Req() req: AppRequest): Promise<CartItem[]> {
+    const userId = getUserIdFromRequest(req);
+    const cart = await this.cartService.findCartWithItems(userId);
 
-    return cart.items;
+    // Mapeamos las entidades a los modelos esperados
+    return (cart?.items ?? []).map((item) => ({
+      product: {
+        id: item.product_id,
+        title: '',
+        description: '',
+        price: 0,
+      },
+      count: item.count,
+    }));
   }
 
-  // @UseGuards(JwtAuthGuard)
   @UseGuards(BasicAuthGuard)
   @Put()
-  updateUserCart(
+  async updateUserCart(
     @Req() req: AppRequest,
     @Body() body: PutCartPayload,
-  ): CartItem[] {
-    // TODO: validate body payload...
-    const cart = this.cartService.updateByUserId(
-      getUserIdFromRequest(req),
-      body,
-    );
+  ): Promise<CartItem[]> {
+    const userId = getUserIdFromRequest(req);
+    const cart = await this.cartService.updateCart(userId, body);
 
-    return cart.items;
+    return (cart.items ?? []).map((item) => ({
+      product: {
+        id: item.product_id,
+        title: '',
+        description: '',
+        price: 0,
+      },
+      count: item.count,
+    }));
   }
 
-  // @UseGuards(JwtAuthGuard)
   @UseGuards(BasicAuthGuard)
   @Delete()
   @HttpCode(HttpStatus.OK)
-  clearUserCart(@Req() req: AppRequest) {
-    this.cartService.removeByUserId(getUserIdFromRequest(req));
+  async clearUserCart(@Req() req: AppRequest) {
+    await this.cartService.clearCart(getUserIdFromRequest(req));
   }
 
-  // @UseGuards(JwtAuthGuard)
   @UseGuards(BasicAuthGuard)
   @Put('order')
-  checkout(@Req() req: AppRequest, @Body() body: CreateOrderDto) {
+  async checkout(@Req() req: AppRequest, @Body() body: CreateOrderDto) {
     const userId = getUserIdFromRequest(req);
-    const cart = this.cartService.findByUserId(userId);
+    const cart = await this.cartService.findCartWithItems(userId);
 
     if (!(cart && cart.items.length)) {
       throw new BadRequestException('Cart is empty');
     }
 
-    const { id: cartId, items } = cart;
+    const items = cart.items.map((item) => ({
+      product: { id: item.product_id, title: '', description: '', price: 0 },
+      count: item.count,
+    }));
+
     const total = calculateCartTotal(items);
     const order = this.orderService.create({
       userId,
-      cartId,
+      cartId: cart.id,
       items: items.map(({ product, count }) => ({
         productId: product.id,
         count,
@@ -83,11 +96,9 @@ export class CartController {
       address: body.address,
       total,
     });
-    this.cartService.removeByUserId(userId);
 
-    return {
-      order,
-    };
+    await this.cartService.clearCart(userId);
+    return { order };
   }
 
   @UseGuards(BasicAuthGuard)
